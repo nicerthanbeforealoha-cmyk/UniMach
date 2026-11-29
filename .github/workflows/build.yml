@@ -1,18 +1,20 @@
 name: Build APK
 
+# Builds UniMach on GitHub's servers (free). Runs on every push, or press "Run workflow" in the Actions tab.
+# The whole project is inside UniMach.zip (in the root of this repo, with ONE folder UniMach/ inside it).
+# Download the APK from the run's Artifacts (UniMach-debug-apk).
 on:
   push:
   workflow_dispatch:
 
 jobs:
   build:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
       - name: Unzip the project
-        run: unzip -q UniversalAutoPlayer.zip
+        run: unzip -o -q UniMach.zip
 
       - uses: actions/setup-java@v5
         with:
@@ -27,11 +29,11 @@ jobs:
           gradle-version: "8.14.3"
 
       - name: Build debug APK
-        working-directory: UniversalAutoPlayer
+        working-directory: UniMach
         run: gradle assembleDebug --no-daemon --stacktrace
 
       - uses: actions/upload-artifact@v4
         with:
-          name: UniversalAutoPlayer-debug-apk
-          path: UniversalAutoPlayer/app/build/outputs/apk/debug/app-debug.apk
+          name: UniMach-debug-apk
+          path: UniMach/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
