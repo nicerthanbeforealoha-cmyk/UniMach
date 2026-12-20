@@ -1,11 +1,11 @@
 name: Build APK
 
-# Builds UniMach on GitHub's servers (free). Runs on every push, or press "Run workflow" in the Actions tab.
-# The whole project is inside UniMach.zip (in the root of this repo, with ONE folder UniMach/ inside it).
-# Download the APK from the run's Artifacts (UniMach-debug-apk).
 on:
   push:
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -34,6 +34,32 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: UniMach-debug-apk
-          path: UniMach/app/build/outputs/apk/debug/app-debug.apk
+          name: UniMach-apk
+          path: UniMach/app/build/outputs/apk/debug/UniMach.apk
           if-no-files-found: error
+
+      - name: Publish a GitHub Release (APK + changelog)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          VERSION=$(grep -oP 'versionName\s*=\s*"\K[^"]+' UniMach/app/build.gradle.kts)
+          TAG="v${VERSION}"
+          echo "Publishing release ${TAG}"
+
+          HEADING="## What is new in UniMach ${VERSION} ("
+          START=$(grep -nF "$HEADING" UniMach/README.md | head -1 | cut -d: -f1 || true)
+          if [ -z "${START:-}" ]; then
+            echo "::warning::No '## What is new in UniMach ${VERSION} (...)' heading found in README.md; the release notes will just be the version number."
+            echo "UniMach ${VERSION}" > notes.md
+          else
+            END=$(awk -v s="$START" 'NR>s && /^## /{print NR; exit}' UniMach/README.md)
+            if [ -z "$END" ]; then END=$(( $(wc -l < UniMach/README.md) + 1 )); fi
+            sed -n "${START},$((END-1))p" UniMach/README.md > notes.md
+          fi
+
+          gh release delete "$TAG" --yes --cleanup-tag 2>/dev/null || true
+          gh release create "$TAG" \
+            "UniMach/app/build/outputs/apk/debug/UniMach.apk#UniMach-${VERSION}.apk" \
+            --title "UniMach ${VERSION}" \
+            --notes-file notes.md
