@@ -4,19 +4,83 @@ on:
   push:
   workflow_dispatch:
 
-permissions:
-  contents: write
+# Which key signs the app: signing-switch.txt in this repository decides, nothing else.
+#   no such file, or the word "public"   the key inside UniMach.zip, as always. Anybody can copy that key.
+#   "private <certificate fingerprint>"  the key in this repository's Actions secrets SIGNING_KEY and SIGNING_PASSWORD.
+# Secrets without the switch change nothing. The switch with a missing or wrong secret stops the build: it never falls back.
+# The fingerprint is not a secret (it is in every APK). It makes sure that it is really that key which signs.
+
+# No job may do anything it does not ask for below.
+permissions: {}
 
 jobs:
-  build:
+  # Runs next to the build; publishing waits for it. See UniMach/pctests/README.md.
+  tests:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Unzip the project
         run: unzip -o -q UniMach.zip
 
-      - uses: actions/setup-java@v5
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Regression tests (chess, clock, board reading, the game bot, updates, privacy)
+        run: |
+          set -euo pipefail
+          if [ ! -f /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf ] || [ ! -f /usr/share/fonts/truetype/freefont/FreeSerif.ttf ]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq fonts-dejavu-core fonts-freefont-ttf
+          fi
+          kotlinc -version
+          bash UniMach/pctests/run.sh
+
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      key: ${{ steps.switch.outputs.key }}
+      certificate: ${{ steps.switch.outputs.certificate }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Which key signs this build
+        id: switch
+        run: |
+          set -euo pipefail
+          SAYS=public
+          if [ -e signing-switch.txt ]; then
+            # typed on a phone: capitals, colons and extra spaces do not matter, # starts a comment
+            SAYS=$(sed 's/#.*//' signing-switch.txt | tr -d ':\r' | tr 'A-Z' 'a-z' | xargs)
+          fi
+          if [ "$SAYS" = public ]; then
+            echo "key=public" >> "$GITHUB_OUTPUT"
+            echo "Signing with the public key inside UniMach.zip."
+          elif [[ "$SAYS" =~ ^private\ ([0-9a-f]{64})$ ]]; then
+            echo "key=private" >> "$GITHUB_OUTPUT"
+            echo "certificate=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
+            echo "Signing with the private key, certificate ${BASH_REMATCH[1]}."
+          else
+            echo "::error title=signing-switch.txt is not readable::It must say \"public\", or \"private\" followed by the 64 characters of the certificate fingerprint."
+            exit 1
+          fi
+
+      - name: Unzip the project
+        run: unzip -o -q UniMach.zip
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: "17"
@@ -24,26 +88,166 @@ jobs:
       - name: Accept Android licenses
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
 
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
           gradle-version: "8.14.3"
+          # the open-source cache; the default one is closed source and comes with its own terms of use
+          cache-provider: basic
 
       - name: Build debug APK
         working-directory: UniMach
         run: gradle assembleDebug --no-daemon --stacktrace
 
-      - uses: actions/upload-artifact@v4
+      - name: Hand over the APK
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: UniMach-apk
+          # with the private key switched on, this one still carries the public key: the next job signs it again
+          name: ${{ steps.switch.outputs.key == 'public' && 'UniMach-apk' || 'before-signing-do-not-install' }}
           path: UniMach/app/build/outputs/apk/debug/UniMach.apk
           if-no-files-found: error
+          retention-days: ${{ steps.switch.outputs.key == 'public' && '0' || '1' }}
+
+  # Only this job ever sees the private key. It runs no code of the app, no Gradle and no plugin.
+  sign:
+    needs: build
+    if: needs.build.outputs.key == 'private'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: before-signing-do-not-install
+          path: before
+
+      - name: Sign with the private key
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+          SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+          CERTIFICATE: ${{ needs.build.outputs.certificate }}
+        run: |
+          set -euo pipefail
+          umask 077
+          stop() { echo "::error title=Nothing was signed::$1"; exit 1; }
+          KEYS=$(mktemp -d "$RUNNER_TEMP/signing-keys.XXXXXX")
+          trap 'rm -rf "$KEYS"' EXIT
+          TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)
+          apksigner() { "$TOOLS/apksigner" -J-enable-native-access=ALL-UNNAMED "$@"; }
+
+          [ -n "$SIGNING_KEY" ] || stop "signing-switch.txt asks for the private key, but there is no secret SIGNING_KEY."
+          [ -n "$SIGNING_PASSWORD" ] || stop "signing-switch.txt asks for the private key, but there is no secret SIGNING_PASSWORD."
+          # copied on a phone: spaces and line breaks do not matter
+          SIGNING_PASSWORD=$(printf '%s' "$SIGNING_PASSWORD" | tr -d '[:space:]'); export SIGNING_PASSWORD
+          printf '%s' "$SIGNING_KEY" | tr -d '[:space:]' | base64 -d > "$KEYS/private.p12" 2> /dev/null \
+            || stop "The secret SIGNING_KEY is damaged. Copy it again, from the first to the last character."
+          unset SIGNING_KEY
+          keytool -exportcert -storetype pkcs12 -keystore "$KEYS/private.p12" -storepass:env SIGNING_PASSWORD -alias unimach \
+            > "$KEYS/certificate" 2> /dev/null \
+            || stop "SIGNING_PASSWORD does not open SIGNING_KEY. One of the two was not copied completely, or they are from different keys."
+          [ "$(sha256sum < "$KEYS/certificate" | cut -c1-64)" = "$CERTIFICATE" ] \
+            || stop "SIGNING_KEY is not the key that signing-switch.txt names."
+
+          # Phones hold the app to the key it was installed with. So the old, public key first has to approve the new one ("lineage"):
+          # that is what lets everybody update without losing anything. What the old key may still do afterwards:
+          #   installed-data true   the update takes over the saved data
+          #   permission true       or Android refuses the update (INSTALL_FAILED_DUPLICATE_PERMISSION, tested on Android 11 to 17):
+          #                         the androidx library makes the app declare a signature permission of its own
+          #   rollback false        never change this: a fake update signed with the public key would be accepted again
+          unzip -p UniMach.zip UniMach/app/debug-signing.p12 > "$KEYS/public.p12"
+          PUBLIC=(--ks "$KEYS/public.p12" --ks-key-alias androiddebugkey --ks-pass pass:android)
+          PRIVATE=(--ks "$KEYS/private.p12" --ks-key-alias unimach --ks-pass env:SIGNING_PASSWORD)
+          apksigner rotate --out "$KEYS/lineage" \
+            --old-signer "${PUBLIC[@]}" --set-installed-data true --set-permission true --set-shared-uid false --set-rollback false --set-auth false \
+            --new-signer "${PRIVATE[@]}"
+          # --rotation-min-sdk-version 28: the new key counts on every Android version the app runs on. Without it Android 11 and 12 would
+          # go on trusting the public key.
+          apksigner sign --lineage "$KEYS/lineage" --rotation-min-sdk-version 28 --v4-signing-enabled false \
+            "${PUBLIC[@]}" --next-signer "${PRIVATE[@]}" --out UniMach.apk before/UniMach.apk
+
+          # Look at the finished file instead of trusting the steps above.
+          apksigner verify --print-certs UniMach.apk > "$KEYS/report" || stop "The signed APK is not valid."
+          [ "$(grep -oE 'certificate SHA-256 digest: [0-9a-f]{64}' "$KEYS/report" | sort -u)" = "certificate SHA-256 digest: $CERTIFICATE" ] \
+            || stop "The signed APK does not carry the private key on every Android version."
+          apksigner lineage --in UniMach.apk --print-certs > "$KEYS/report"
+          [ "$(grep -c 'in lineage certificate SHA-256' "$KEYS/report")" = 2 ] && ! grep -qE 'rollback capability *: true' "$KEYS/report" \
+            || stop "The old key has rights in the signed APK that it must not have."
+          "$TOOLS/zipalign" -c -P 16 4 UniMach.apk > /dev/null || stop "The signed APK is not aligned: phones could refuse it."
+          echo "Signed. Certificate: $CERTIFICATE"
+
+      - name: Delete the key files
+        if: always()
+        run: rm -rf "$RUNNER_TEMP"/signing-keys.*
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: UniMach-apk
+          path: UniMach.apk
+          if-no-files-found: error
+
+  # Only main publishes. A push to any other branch still builds and uploads the APK artifact (a compile check and a test build),
+  # but never creates a Release, so phones are never offered an unreviewed build.
+  publish:
+    needs: [tests, build, sign]
+    if: >-
+      ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.tests.result == 'success' && needs.build.result == 'success'
+      && (needs.sign.result == 'success' || (needs.sign.result == 'skipped' && needs.build.outputs.key == 'public')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    # two pushes shortly after each other: one release at a time
+    concurrency:
+      group: publish-release
+      cancel-in-progress: false
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Unzip the project
+        run: unzip -o -q UniMach.zip
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: UniMach-apk
+          path: release
+
+      - name: Can phones with the newest release install this one
+        # Once people have the private key, an APK with the public key is useless to them and dangerous for new users. If the switch ever
+        # gets lost (an old copy of a file, a merge), this stops the release.
+        env:
+          CERTIFICATE: ${{ needs.build.outputs.certificate }}
+        run: |
+          set -euo pipefail
+          TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)
+          apksigner() { "$TOOLS/apksigner" -J-enable-native-access=ALL-UNNAMED "$@"; }
+          fingerprints() { grep -oE 'certificate SHA-256 digest: [0-9a-f]{64}' | cut -d' ' -f4 | sort -u; }
+          stop() { echo "::error title=Not published::$1"; exit 1; }
+
+          SIGNER=$(apksigner verify --print-certs release/UniMach.apk | fingerprints)
+          [ -z "$CERTIFICATE" ] || [ "$SIGNER" = "$CERTIFICATE" ] || stop "The APK is not signed with the key that signing-switch.txt names."
+          if ! NEWEST=$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name 2> error.txt); then
+            grep -q 'HTTP 404' error.txt || { cat error.txt; stop "Could not ask GitHub for the newest release. Run this again."; }
+            echo "There is no release yet."
+            exit 0
+          fi
+          gh release download "$NEWEST" --pattern '*.apk' --output newest.apk
+          APPROVED=$SIGNER$'\n'$(apksigner lineage --in release/UniMach.apk --print-certs 2> /dev/null | fingerprints || true)
+          for HAS in $(apksigner verify --print-certs newest.apk | fingerprints); do
+            grep -qx "$HAS" <<< "$APPROVED" \
+              || stop "Phones with $NEWEST would refuse this APK: it is signed with another key. Is signing-switch.txt missing or changed?"
+          done
+          echo "Phones with $NEWEST can install this one."
 
       - name: Publish a GitHub Release (APK + changelog)
-        # Only main publishes. A push to any other branch still builds and uploads the APK artifact (a compile
-        # check and a test build), but never creates a Release, so phones are never offered an unreviewed build.
-        if: github.ref == 'refs/heads/main'
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           VERSION=$(grep -oP 'versionName\s*=\s*"\K[^"]+' UniMach/app/build.gradle.kts)
@@ -63,6 +267,7 @@ jobs:
 
           gh release delete "$TAG" --yes --cleanup-tag 2>/dev/null || true
           gh release create "$TAG" \
-            "UniMach/app/build/outputs/apk/debug/UniMach.apk#UniMach-${VERSION}.apk" \
+            "release/UniMach.apk#UniMach-${VERSION}.apk" \
+            --target "$GITHUB_SHA" \
             --title "UniMach ${VERSION}" \
             --notes-file notes.md

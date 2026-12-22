@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<title>UniMach: privacy and permissions</title>
+<style>
+:root{color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:#04030A;color:#ECEBF5;font:16px/1.6 system-ui,-apple-system,Roboto,sans-serif;overflow-wrap:anywhere}
+main{max-width:44rem;margin:0 auto;padding:24px 18px 48px}
+header{border-bottom:3px solid #860DFC;border-image:linear-gradient(90deg,#860DFC,#1B68FD,#04EAFD) 1;padding-bottom:12px}
+h1{font-size:1.6rem;line-height:1.25;margin:0 0 4px}
+h2{font-size:1.15rem;color:#04EAFD;margin:32px 0 8px}
+h3{font-size:1rem;margin:0 0 4px}
+.card{border:1px solid #1B68FD;border-radius:12px;padding:14px 16px;margin:12px 0;background:#0D0B1C}
+.key{border-color:#860DFC;border-left-width:5px}
+p{margin:8px 0}
+ul{padding-left:20px;margin:8px 0}
+li{margin:6px 0}
+a{color:#04EAFD}
+.small{color:#BDBAD3;font-size:.9rem}
+</style>
+</head>
+<body>
+<main>
+<header>
+<h1>UniMach: privacy and permissions</h1>
+<p class="small">Android app com.unimach.app. Describes version 1.7.18. Last updated 22 December 2026.</p>
+</header>
+
+<div class="card key">
+<h3>In short</h3>
+<p>UniMach plays games for you. After you press PLAY it looks at your game and taps and swipes in it by itself, until you press STOP. It pauses while another app is in front. Some data leaves your phone, listed below.</p>
+</div>
+
+<h2>Accessibility service</h2>
+<p>You switch this on yourself in Android Settings. UniMach uses it to:</p>
+<ul>
+<li>take screenshots of your game while PLAY is on;</li>
+<li>tap, swipe and press Back in it while PLAY is on;</li>
+<li>show its floating PLAY/STOP button;</li>
+<li>notice which app is in front, whenever the service is on, so that it knows where your game is.</li>
+</ul>
+<p>"Your game" is the app that is in front when you press PLAY, or, when you press it on the home screen, the first app you open after that. While another app is in front, the screen is off or the phone is locked, UniMach takes no screenshots and presses nothing. There are two exceptions: when an advert it tapped opens a store or a browser, it presses Back to return to the game, and when its own press on Back closed the game, it opens the game again. After ten minutes away it stops.</p>
+<p>It does not ask Android for access to the text and controls inside other apps' windows. It works from screenshots, so while it plays it can see <strong>anything visible on the screen</strong>, including a notification or a message that pops up over the game.</p>
+<p>In Coach mode (chess) it only shows a suggested move and does not press the board. UniMach is not an accessibility tool for people with disabilities.</p>
+
+<h2>What leaves your phone</h2>
+
+<div class="card">
+<h3>AI mode only: your chosen AI provider</h3>
+<p>Offline mode is the default. If you switch on AI mode, UniMach sends the provider you pick:</p>
+<ul>
+<li>screenshots, and the words read from them;</li>
+<li>your rules or goal for the game;</li>
+<li>recent actions and moves, and what did not work;</li>
+<li>your API key, to sign the request.</li>
+</ul>
+<p>The providers offered are Google Gemini, Anthropic, OpenAI, OpenRouter and Groq, or a server address you enter. What they keep is governed by their own terms. The connection test sends a small built-in picture, not your screen. The connection is encrypted (<code>https://</code>). The only exception is a computer in your own network that you enter as a server yourself with <code>http://</code>: there your screenshots and key travel <strong>unencrypted</strong> inside that network.</p>
+</div>
+
+<div class="card">
+<h3>Check-in with the developer</h3>
+<p>When the app is opened or playing, at most about every 20 minutes, it sends the developer's Google Firebase project a random ID made on your phone, the app version, and the time first and last seen. No screenshots or game data are in it. It then asks whether there is a message for you or a remote stop. There is currently no off switch.</p>
+</div>
+
+<div class="card">
+<h3>Updates from GitHub</h3>
+<p>The app asks GitHub whether a newer version exists. If you choose to update, it downloads the file and opens Android's installer. Android asks before installing.</p>
+</div>
+
+<div class="card">
+<h3>Text reading library (Google ML Kit)</h3>
+<p>Words on the screen are read on your phone. Google says its ML Kit libraries send Google diagnostic and usage data, such as device model, Android version, app name and version, speed, image size and error codes. It does not list the picture or the text read from it.</p>
+</div>
+
+<div class="card">
+<h3>Bug reports: only if you send one</h3>
+<p>A report holds what you wrote, app and Android versions, phone model, your settings for mode and AI model, and, unless you switch it off, the debug log. Saved API keys, and things that look like keys or e-mail addresses, are removed. Other text is not, and the log can include the name of your game and words from its screen. Preview it before sending. <strong>Reports sent on GitHub are public.</strong></p>
+</div>
+
+<p class="small">As with any internet connection, the services above can see your IP address.</p>
+
+<h2>What stays on your phone</h2>
+<ul>
+<li>Your settings, rules and API keys, in the app's private storage (the keys are not separately encrypted).</li>
+<li>The debug log, limited to about 100&nbsp;KB. It notes what the bot does while it plays. Saved API keys, and things that look like keys or e-mail addresses, are removed before a line is written. Other apps that you open meanwhile are noted without their name. You can clear it in the app.</li>
+<li>What it has learned about the look of chess pieces.</li>
+<li>A downloaded update file.</li>
+</ul>
+<p>Screenshots are not saved as files by the app. Android backup is turned off for UniMach.</p>
+
+<h2>Other permissions</h2>
+<ul>
+<li><strong>Internet and network state:</strong> the connections listed above.</li>
+<li><strong>Install packages:</strong> to open Android's installer for a UniMach update you chose.</li>
+<li><strong>List of apps with a launcher icon:</strong> for "Pick a game". The list is not sent anywhere.</li>
+</ul>
+
+<h2>Your choices</h2>
+<ul>
+<li>Press STOP to stop playing.</li>
+<li>Turn the service off in Android Settings, Accessibility, UniMach.</li>
+<li>Use offline mode so that no screenshots are sent to an AI provider.</li>
+<li>Uninstall to delete the data on your phone and end all sending.</li>
+<li>Check-in records already sent stay with the developer after uninstalling. They hold no name, number or address, and the app does not show your ID, so the developer can not tell which record is yours.</li>
+</ul>
+
+<h2>Fair play</h2>
+<p>Use UniMach for offline and single-player games and chess against the computer or a bot. <strong>Using it in a live game against a real person is cheating</strong> and can get your account banned.</p>
+
+<h2>Contact</h2>
+<p>Questions and requests: <a href="https://github.com/nicerthanbeforealoha-cmyk/UniMach/issues" rel="noreferrer">the project's issue page on GitHub</a>. Everything written there is public, so leave out anything private.</p>
+<p><a href="https://github.com/nicerthanbeforealoha-cmyk/UniMach" rel="noreferrer">Source code on GitHub</a></p>
+</main>
+</body>
+</html>
